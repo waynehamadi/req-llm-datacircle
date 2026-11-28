@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "28"
+          elixir-version: "1.19"
+      - run: mix deps.get
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix test
+  req_llm:
+    # The tests on each older req_llm the package takes.
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        version: ["1.22.0", "1.24.0"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "28"
+          elixir-version: "1.19"
+      - run: sed -i 's/{:req_llm, "[^"]*"}/{:req_llm, "== ${{ matrix.version }}"}/' mix.exs && rm mix.lock
+      - run: mix deps.get
+      - run: mix test
+  oldest:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.17"
+      - run: mix deps.get
+      - run: mix test
