@@ -66,7 +66,7 @@ defmodule ReqLLMDatacircle.Logic do
           # A provider's name sent as the API's slug, like bright data: said so when it is one, else the API's words
           # and where a provider's plans are (qwen2.5:3b sent bright data here again and again on the words alone).
           message =
-            case Client.get(client, "/providers/#{slug}") do
+            case Client.get(client, "/providers/#{slug}", [{"plans", "none"}]) do
               {:ok, %{} = found} ->
                 "#{name_of(found["provider"], slug)} is a provider, not an API: datacircle_provider with slug #{slug} gives the APIs it sells, datacircle_search_plans with its name as query its plans"
 
@@ -92,19 +92,7 @@ defmodule ReqLLMDatacircle.Logic do
       api = String.trim(api || "")
       query = String.trim(query || "")
 
-      first = search.(api, query)
-
-      {api, answer} =
-        with {:error, %Error{status: 400, message: "api must be" <> _}} <- first,
-             {:ok, slug} <- api_slug(client, api) do
-          # An API's name or slug in another case, like Email-finder or employee email, which the API takes only as
-          # /apis writes it: its slug.
-          {slug, search.(slug, query)}
-        else
-          _ -> {api, first}
-        end
-
-      with {:ok, answer, api, query, note} <- not_an_api(answer, api, query, search),
+      with {:ok, answer, api, query, note} <- not_an_api(search.(api, query), api, query, search),
            {:ok, answer} <- object({:ok, answer}) do
         {answer, note} = hyphens(answer, query, note, &search.(api, &1))
         answer = Map.update(answer, "plans", [], &brief_plans/1)
@@ -148,22 +136,6 @@ defmodule ReqLLMDatacircle.Logic do
 
   defp hyphens(answer, _query, note, _search), do: {answer, note}
 
-  # The slug of the API whose name or slug is `api` in any case, as /apis gives it, if it is another way of writing it.
-  defp api_slug(client, api) do
-    wanted = slugify(api)
-
-    with {:ok, answer} <- Client.get(client, "/apis"),
-         %{"slug" => slug} when is_binary(slug) and slug != "" and slug != api <-
-           Enum.find(
-             items(answer),
-             &(slugify(to_string(&1["slug"])) == wanted or slugify(to_string(&1["api"])) == wanted)
-           ) do
-      {:ok, slug}
-    else
-      _ -> :none
-    end
-  end
-
   defp search(client, api, query, sort, limit, offset) do
     params =
       [
@@ -190,7 +162,8 @@ defmodule ReqLLMDatacircle.Logic do
         |> items()
         |> Enum.map(fn entry ->
           plans = items(entry["plans"])
-          kept = entry |> brief(~w(api slug rank bestPage)) |> Map.put("plans", length(plans))
+          count = if is_integer(entry["planCount"]), do: entry["planCount"], else: length(plans)
+          kept = entry |> brief(~w(api slug rank bestPage)) |> Map.put("plans", count)
 
           case best_plan(plans) do
             nil -> kept
@@ -224,7 +197,8 @@ defmodule ReqLLMDatacircle.Logic do
   end
 
   defp provider_answer(client, slug) do
-    case Client.get(client, "/providers/#{slug}") do
+    # Each API's best plan alone, with its count of plans: Bright Data's answer of every plan passes 1.9 MB.
+    case Client.get(client, "/providers/#{slug}", [{"plans", "best"}]) do
       {:error, %Error{reason: :api, status: 404, message: message}} ->
         # The API's words name its own address: the tool that finds a provider's name instead.
         {:error,

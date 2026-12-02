@@ -1,6 +1,7 @@
 defmodule ReqLLMDatacircle.Client do
   @moduledoc false
-  # One GET of the API, its JSON decoded. A 429 is waited for once, as its Retry-After says.
+  # One GET of the API, asked compressed and unpacked (a provider's answer passes 1 MB), its JSON decoded. A 429 is
+  # waited for once, as its Retry-After says.
 
   alias ReqLLMDatacircle.Error
 
@@ -35,6 +36,8 @@ defmodule ReqLLMDatacircle.Client do
           headers: [{"accept", "application/json"}, {"user-agent", @agent}],
           receive_timeout: client.receive_timeout,
           retry: false,
+          # Req 0.6.1 and later ask no compression by themselves.
+          compressed: true,
           decode_body: false
         ] ++ client.req_options
       )

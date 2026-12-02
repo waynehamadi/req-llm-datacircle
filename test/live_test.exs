@@ -34,6 +34,29 @@ defmodule ReqLLMDatacircle.LiveTest do
     assert Exception.message(error) =~ "Bright Data is a provider, not an API"
   end
 
+  test "a provider's answer asked compressed, its best plans alone, and unpacked" do
+    handler = "datacircle-live-#{System.unique_integer([:positive])}"
+    :telemetry.attach(handler, [:finch, :recv, :stop], &__MODULE__.received/4, self())
+
+    try do
+      assert {:ok, %{"apis" => [%{"best" => _} | _]} = answer} = ReqLLMDatacircle.provider(%{slug: "bright-data"})
+      check("call_4", answer)
+    after
+      :telemetry.detach(handler)
+    end
+
+    assert_received {:received, request, headers}
+    assert request.query =~ "plans=best"
+    {"accept-encoding", accepted} = List.keyfind(request.headers, "accept-encoding", 0)
+    {"content-encoding", encoding} = List.keyfind(headers, "content-encoding", 0)
+    IO.puts("/providers/bright-data?#{request.query}: asked #{accepted}, answered #{encoding}")
+    assert accepted =~ "gzip"
+    assert encoding in ~w(gzip br zstd)
+  end
+
+  # Finch's word of each answer received: its request and the answer's headers.
+  def received(_event, _measurements, meta, test), do: send(test, {:received, meta.request, meta.headers})
+
   test "generate_text's tool loop" do
     model =
       TestServer.start(fn request ->

@@ -73,14 +73,17 @@ defmodule ReqLLMDatacircle.ToolsTest do
     refute Map.has_key?(plan, "use")
     assert_received {:request, %{path: "/v1/apis/email-finder/best", query: %{"limit" => "2"}}}
 
-    # A name, the API's slug made of it.
-    assert {:error, "no API has the slug employee-email" <> _} =
+    # A name, the API's slug made of it, which /v1 takes as the API's.
+    assert {:ok, %{"slug" => "email-finder"}} =
              execute(by_name, "datacircle_best_plans", %{"slug" => "Employee Email"})
+
+    assert_received {:request, %{path: "/v1/apis/employee-email/best"}}
   end
 
   test "datacircle_best_plans: a provider sent as the API, no slug", %{by_name: by_name} do
     assert {:error, error} = execute(by_name, "datacircle_best_plans", %{"slug" => "Bright Data"})
     assert error =~ "Bright Data is a provider, not an API: datacircle_provider with slug bright-data"
+    assert_received {:request, %{path: "/v1/providers/bright-data", query: %{"plans" => "none"}}}
 
     assert {:error, error} = execute(by_name, "datacircle_best_plans", %{"slug" => "nothing"})
     assert error =~ "no API has the slug nothing. datacircle_list_apis gives every API's slug."
@@ -103,11 +106,10 @@ defmodule ReqLLMDatacircle.ToolsTest do
     assert plan["rank"] == 2
   end
 
-  test "datacircle_search_plans: an API's name in another case", %{by_name: by_name} do
+  test "datacircle_search_plans: an API's name in another case, as /v1 takes it", %{by_name: by_name} do
     assert {:ok, %{"total" => 3}} = execute(by_name, "datacircle_search_plans", %{"api" => "Email-finder"})
     assert_received {:request, %{path: "/v1/plans", query: %{"api" => "Email-finder"}}}
-    assert_received {:request, %{path: "/v1/apis"}}
-    assert_received {:request, %{path: "/v1/plans", query: %{"api" => "email-finder"}}}
+    refute_received {:request, _}
   end
 
   test "datacircle_search_plans: a provider sent as the API, a slug as a name", %{by_name: by_name} do
@@ -141,8 +143,10 @@ defmodule ReqLLMDatacircle.ToolsTest do
              "page" => "p2"
            }
 
+    # Each API's best plan alone is asked, its count of plans from planCount.
+    assert Enum.at(answer["apis"], 1)["plans"] == 2
     assert List.last(answer["apis"])["plans"] == 1
-    assert_received {:request, %{path: "/v1/providers/bright-data"}}
+    assert_received {:request, %{path: "/v1/providers/bright-data", query: %{"plans" => "best"}}}
 
     assert {:ok, %{"apis" => [_]}} = execute(by_name, "datacircle_provider", %{"slug" => "bright-data", "limit" => 1})
 
@@ -201,6 +205,26 @@ defmodule ReqLLMDatacircle.ToolsTest do
 
     assert {:error, %Error{reason: :api, status: 404} = error} = ReqLLMDatacircle.provider(%{slug: "x"}, base_url: url)
     refute Error.retryable?(error)
+  end
+
+  test "asks a compressed answer and unpacks a gzipped one" do
+    answer =
+      Jason.encode!(%{
+        "total" => 1,
+        "offset" => 0,
+        "plans" => [StubApi.plan("Employee email", 1, "Emelia", "Growth", 76.6, 4.99)]
+      })
+
+    server =
+      TestServer.start(fn _ ->
+        {200, [{"content-type", "application/json"}, {"content-encoding", "gzip"}], :zlib.gzip(answer)}
+      end)
+
+    assert {:ok, %{"plans" => [%{"provider" => "Emelia", "perThousand" => 4.99}]}} =
+             ReqLLMDatacircle.search_plans(%{query: "emelia"}, base_url: server.url <> "/v1")
+
+    assert_received {:request, %{headers: %{"accept-encoding" => accepted}}}
+    assert "gzip" in String.split(accepted, ~r/,\s*/)
   end
 
   describe "failures" do

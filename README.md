@@ -16,7 +16,7 @@ This Elixir package gives [ReqLLM](https://github.com/agentjido/req_llm) four to
 Add it to your `mix.exs` deps, then run `mix deps.get`:
 
 ```elixir
-{:req_llm_datacircle, github: "waynehamadi/req-llm-datacircle", tag: "v0.1.0"}
+{:req_llm_datacircle, github: "waynehamadi/req-llm-datacircle", tag: "v0.1.1"}
 ```
 
 It works with req_llm 1.22 to 1.31 and Elixir 1.17 or later.
